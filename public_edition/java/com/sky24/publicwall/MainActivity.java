@@ -185,12 +185,15 @@ public final class MainActivity extends Activity {
         imgRow.addView(cutoutCb, cblp);
         panel.addView(imgRow, marginParams(0, 0, 0, dp(6)));
 
-        // Row 4: Preview Hour label + Shuffle Today button + 24h scrubber
+        // Row 4: Preview Hour label + Version tag + Shuffle Today button + 24h scrubber
         LinearLayout hrRow = new LinearLayout(this);
         hrRow.setOrientation(LinearLayout.HORIZONTAL);
         hrRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView hourLabel = makeText(getString(R.string.preview_hour, previewHour), 13, 0xFF8BE9FF);
         hrRow.addView(hourLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView verLabel = makeText("v" + getAppVersionName(), 11, 0xAA9BB0D4);
+        verLabel.setPadding(0, 0, dp(8), 0);
+        hrRow.addView(verLabel);
         Button shuffleBtn = makeChipButton(getString(R.string.btn_reshuffle));
         shuffleBtn.setOnClickListener(v -> {
             selectedThumbName = null;
@@ -569,6 +572,14 @@ public final class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    private String getAppVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "1.01";
+        }
     }
 
     private boolean isOurWallpaperActive() {

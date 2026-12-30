@@ -11,6 +11,8 @@ Looks for build tools in ./tools first, then ../tools:
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -57,10 +59,30 @@ def copy_tree_contents(src: Path, dst: Path) -> None:
             shutil.copy2(item, target)
 
 
+def load_version(repo_dir: Path) -> tuple[int, str]:
+    vf = repo_dir / "version.json"
+    if vf.exists():
+        data = json.loads(vf.read_text(encoding="utf-8"))
+        return int(data["versionCode"]), str(data["versionName"])
+    return 1, "1.0"
+
+
+def sync_manifest_version(manifest_path: Path, ver_code: int, ver_name: str) -> None:
+    text = manifest_path.read_text(encoding="utf-8")
+    updated = re.sub(r'android:versionCode="[^"]*"', f'android:versionCode="{ver_code}"', text)
+    updated = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{ver_name}"', updated)
+    if updated != text:
+        manifest_path.write_text(updated, encoding="utf-8")
+
+
 def main() -> int:
     for req in (ANDROID_JAR, AAPT2, D8_JAR, SIGNER_JAR, ORT_AAR, ISNET_INT8):
         if not req.exists():
             sys.exit(f"Missing required build dependency: {req}")
+
+    ver_code, ver_name = load_version(REPO_DIR)
+    sync_manifest_version(ED_DIR / "AndroidManifest.xml", ver_code, ver_name)
+    apk_base = f"HK3rd_Lockscreen_v{ver_name}"
 
     if BUILD_DIR.exists():
         shutil.rmtree(BUILD_DIR)
@@ -141,7 +163,7 @@ def main() -> int:
         "4/5 d8",
     )
 
-    unsigned_apk = BUILD_DIR / "sky24_public-unsigned.apk"
+    unsigned_apk = BUILD_DIR / f"{apk_base}-unsigned.apk"
     shutil.copy2(base_apk, unsigned_apk)
     with zipfile.ZipFile(unsigned_apk, "a") as zf:
         for dex in sorted(dex_dir.glob("*.dex")):
@@ -160,14 +182,14 @@ def main() -> int:
         "5/5 sign & align",
     )
 
-    signed = sorted(OUT_DIR.glob("sky24_public*-aligned-*Signed.apk"))
+    signed = sorted(OUT_DIR.glob(f"{apk_base}*-aligned-*Signed.apk"))
     if not signed:
         sys.exit("Signed APK was not generated.")
-    final_apk = OUT_DIR / "sky24_public.apk"
+    final_apk = OUT_DIR / f"{apk_base}.apk"
     shutil.move(str(signed[0]), str(final_apk))
-    for idsig in OUT_DIR.glob("sky24_public*.idsig"):
+    for idsig in OUT_DIR.glob(f"{apk_base}*.idsig"):
         idsig.unlink(missing_ok=True)
-    print(f"\nBUILD SUCCESS: {final_apk} ({final_apk.stat().st_size / 1024 / 1024:.2f} MB)")
+    print(f"\nBUILD SUCCESS: {final_apk} ({final_apk.stat().st_size / 1024 / 1024:.2f} MB) [v{ver_name} / code {ver_code}]")
     return 0
 
 
