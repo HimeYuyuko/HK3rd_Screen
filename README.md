@@ -73,7 +73,7 @@ Android의 `WallpaperService`는 "홈 화면 및 잠금 화면" 동시 적용 �
 
 ### 6. GitHub Actions 자동 빌드 & 앱 내 업데이트 (`build-release.yml` + `UpdateChecker`)
 
-- `main` / `Develop` 브랜치 푸시 시 GitHub Actions가 자동으로 APK를 빌드·서명(`uber-apk-signer`)해 GitHub Releases(`v{versionName}`)에 첨부합니다.
+- `main` 브랜치에 푸시(또는 PR 머지) 시 GitHub Actions가 자동으로 APK를 빌드·서명(`uber-apk-signer`)해 GitHub Releases(`v{versionName}`)에 첨부합니다. (`Develop` 등 개발 브랜치 푸시에서는 자동 릴리스가 실행되지 않습니다.)
 - 앱 실행 시 `UpdateChecker`가 GitHub Releases API(`releases/latest`)를 백그라운드 조회해 `version.json`보다 높은 버전이 있으면 상단 다운로드 배너를 띄웁니다. (상단 버전 라벨 터치로 수동 확인 가능)
 
 ---

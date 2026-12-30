@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - Develop
     paths:
       - "version.json"
       - "build_public.py"
@@ -89,6 +88,7 @@ jobs:
           path: ${{ steps.ver.outputs.apk }}
 
       - name: Publish or update GitHub Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
