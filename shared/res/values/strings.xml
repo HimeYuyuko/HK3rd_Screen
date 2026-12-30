@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preview_hour">Preview %02d:00</string>
+    <string name="tab_lock">Lock (%d)</string>
+    <string name="tab_home">Home (%d)</string>
+    <string name="mode_lock_personal">Lock 24h</string>
+    <string name="mode_home_personal">Home 24h</string>
+    <string name="btn_add_gallery">Add from Gallery / Photos</string>
+    <string name="btn_clear_all">Clear All</string>
+    <string name="btn_reshuffle">Shuffle Today</string>
+    <string name="chk_auto_cutout">Auto Cutout</string>
+    <string name="chk_lock_enable">Lock Screen</string>
+    <string name="chk_home_enable">Home Screen</string>
+    <string name="chk_lock_clock">Lock SF Clock</string>
+    <string name="chk_dynamic_fx">Weather &amp; Stars</string>
+    <string name="lbl_char_scale">Size</string>
+    <string name="lbl_char_x">Pos X</string>
+    <string name="lbl_char_y">Pos Y</string>
+    <string name="lbl_clock_y">Clock Y</string>
+    <string name="lbl_weather">Weather</string>
+    <string name="weather_auto">Auto (Live)</string>
+    <string name="weather_clear">Clear</string>
+    <string name="weather_cloudy">Cloudy</string>
+    <string name="weather_rain">Rain</string>
+    <string name="weather_snow">Snow</string>
+    <string name="btn_apply">Apply Live Wallpaper</string>
+    <string name="picker_title">Choose Samsung Gallery or Google Photos</string>
+    <string name="status_cutout_progress">AI Auto Cutout (%1$d/%2$d)...</string>
+    <string name="status_loading_progress">Loading images (%1$d/%2$d)...</string>
+    <string name="toast_busy">Processing images, please wait.</string>
+    <string name="toast_added">Added %1$d image(s) to %2$s!</string>
+    <string name="toast_failed">Failed: %1$s</string>
+    <string name="toast_reshuffled">Shuffled today\'s 24h schedule!</string>
+    <string name="toast_deleted">Removed image</string>
+    <string name="toast_cleared">Cleared all images in this tab</string>
+    <string name="toast_chooser_fallback">Please select this wallpaper in system Wallpaper settings.</string>
+    <string name="empty_pool_hint">No images yet — tap Add from Gallery / Photos</string>
+    <string name="target_lock_name">Lock Screen</string>
+    <string name="target_home_name">Home Screen</string>
+    <string name="update_banner">New update v%1$s available — Tap to download</string>
+    <string name="toast_up_to_date">You\'re on the latest version (v%1$s)</string>
+</resources>

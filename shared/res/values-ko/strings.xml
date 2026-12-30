@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preview_hour">미리보기 %02d:00</string>
+    <string name="tab_lock">잠금화면 (%d장)</string>
+    <string name="tab_home">홈화면 (%d장)</string>
+    <string name="mode_lock_personal">잠금 24장 보기</string>
+    <string name="mode_home_personal">홈 24장 보기</string>
+    <string name="btn_add_gallery">갤러리 / 포토에서 추가</string>
+    <string name="btn_clear_all">전체 삭제</string>
+    <string name="btn_reshuffle">오늘 순서 섞기</string>
+    <string name="chk_auto_cutout">자동 누끼</string>
+    <string name="chk_lock_enable">잠금화면 적용</string>
+    <string name="chk_home_enable">홈화면 적용</string>
+    <string name="chk_lock_clock">잠금 SF시계</string>
+    <string name="chk_dynamic_fx">날씨·별빛</string>
+    <string name="lbl_char_scale">캐릭터 크기</string>
+    <string name="lbl_char_x">좌우 위치</string>
+    <string name="lbl_char_y">상하 위치</string>
+    <string name="lbl_clock_y">시계 위치</string>
+    <string name="lbl_weather">날씨 효과</string>
+    <string name="weather_auto">실시간 자동</string>
+    <string name="weather_clear">맑음</string>
+    <string name="weather_cloudy">흐림</string>
+    <string name="weather_rain">비</string>
+    <string name="weather_snow">눈</string>
+    <string name="btn_apply">라이브 배경화면 적용하기</string>
+    <string name="picker_title">삼성 갤러리 또는 Google 포토 선택</string>
+    <string name="status_cutout_progress">AI 자동 누끼 처리 중 (%1$d/%2$d)...</string>
+    <string name="status_loading_progress">이미지 불러오는 중 (%1$d/%2$d)...</string>
+    <string name="toast_busy">이미지 처리 중입니다. 잠시만 기다려 주세요.</string>
+    <string name="toast_added">%2$s에 %1$d장 추가 완료!</string>
+    <string name="toast_failed">처리 실패: %1$s</string>
+    <string name="toast_reshuffled">오늘의 24시간 랜덤 순서를 다시 섞었습니다!</string>
+    <string name="toast_deleted">이미지를 삭제했습니다</string>
+    <string name="toast_cleared">현재 탭 이미지를 모두 삭제했습니다</string>
+    <string name="toast_chooser_fallback">기기 배경화면 설정에서 HK3rd 잠금화면을 선택해 주세요.</string>
+    <string name="empty_pool_hint">등록된 이미지 없음 — 갤러리/포토에서 추가해 주세요</string>
+    <string name="target_lock_name">잠금화면</string>
+    <string name="target_home_name">홈화면</string>
+    <string name="update_banner">새 버전 v%1$s 출시 — 눌러서 APK 다운로드 ↗</string>
+    <string name="toast_up_to_date">현재 최신 버전(v%1$s)입니다</string>
+</resources>

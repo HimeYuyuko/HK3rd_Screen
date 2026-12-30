@@ -17,7 +17,9 @@ import android.view.SurfaceHolder;
 import java.util.Calendar;
 
 /**
- * Reusable WallpaperService base for both Public Edition and Personal 48-slot Edition.
+ * Reusable WallpaperService base.
+ * Keeps SCREEN_OFF / SCREEN_ON / USER_PRESENT registered across the entire engine lifecycle
+ * so the Lock frame is preloaded while the screen is dark — eliminating fade flashes on screen wake!
  */
 public abstract class BaseWallpaperService extends WallpaperService {
     private static final String TAG = "Sky24Service";
@@ -27,7 +29,6 @@ public abstract class BaseWallpaperService extends WallpaperService {
     }
 
     protected abstract CharSource createCharSource();
-
     protected abstract SharedPreferences getEditionPrefs();
 
     @Override
@@ -44,23 +45,38 @@ public abstract class BaseWallpaperService extends WallpaperService {
         private boolean visible = false;
         private boolean ready = false;
         private boolean scheduled = false;
+        private boolean screenReceiverRegistered = false;
+        private boolean timeReceiverRegistered = false;
         private int width, height;
 
-        private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        /** Always-active receiver for screen lock/unlock so Lock image preloads while screen is OFF */
+        private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (scene == null || intent == null) return;
                 String action = intent.getAction();
-                if (Intent.ACTION_USER_PRESENT.equals(action)) {
-                    scene.setLocked(false);
-                } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-                    scene.setLocked(true);
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    // Preload Lock screen frame silently while screen is dark (instant swap!)
+                    scene.setHour(hourNow(), true);
+                    scene.setLocked(true, true);
+                } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                    scene.setLocked(false, true);
+                    wake();
                 } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                    scene.setLocked(isDeviceLocked());
-                } else {
-                    scene.setHour(hourNow());
-                    scene.reloadSettings(false);
+                    scene.setHour(hourNow(), true);
+                    scene.setLocked(isDeviceLocked(), true);
+                    wake();
                 }
+            }
+        };
+
+        /** Visible-only receiver for gentle hourly crossfade while viewing */
+        private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (scene == null) return;
+                scene.setHour(hourNow(), false);
+                scene.reloadSettings(false, false);
                 wake();
             }
         };
@@ -69,20 +85,39 @@ public abstract class BaseWallpaperService extends WallpaperService {
             return keyguard != null && keyguard.isKeyguardLocked();
         }
 
+        private void safeRegister(BroadcastReceiver r, IntentFilter f) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(r, f, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(r, f);
+            }
+        }
+
         @Override
         public void onCreate(SurfaceHolder surfaceHolder) {
             super.onCreate(surfaceHolder);
             keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
             scene = new SceneRenderer(BaseWallpaperService.this, this, createCharSource());
-            scene.setLocked(isDeviceLocked());
-            scene.setHour(hourNow());
+            scene.setLocked(isDeviceLocked(), true);
+            scene.setHour(hourNow(), true);
             getEditionPrefs().registerOnSharedPreferenceChangeListener(this);
+
+            IntentFilter sf = new IntentFilter();
+            sf.addAction(Intent.ACTION_SCREEN_OFF);
+            sf.addAction(Intent.ACTION_SCREEN_ON);
+            sf.addAction(Intent.ACTION_USER_PRESENT);
+            safeRegister(screenReceiver, sf);
+            screenReceiverRegistered = true;
         }
 
         @Override
         public void onDestroy() {
             getEditionPrefs().unregisterOnSharedPreferenceChangeListener(this);
             setVisibleInternal(false);
+            if (screenReceiverRegistered) {
+                try { unregisterReceiver(screenReceiver); } catch (IllegalArgumentException ignored) {}
+                screenReceiverRegistered = false;
+            }
             if (scene != null) {
                 scene.close();
                 scene = null;
@@ -93,7 +128,7 @@ public abstract class BaseWallpaperService extends WallpaperService {
         @Override
         public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
             if (scene != null) {
-                scene.reloadSettings(false);
+                scene.reloadSettings(false, true);
                 wake();
             }
         }
@@ -107,26 +142,23 @@ public abstract class BaseWallpaperService extends WallpaperService {
             if (visible == v) return;
             visible = v;
             if (v) {
-                IntentFilter f = new IntentFilter();
-                f.addAction(Intent.ACTION_TIME_TICK);
-                f.addAction(Intent.ACTION_TIME_CHANGED);
-                f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-                f.addAction(Intent.ACTION_SCREEN_OFF);
-                f.addAction(Intent.ACTION_SCREEN_ON);
-                f.addAction(Intent.ACTION_USER_PRESENT);
-                if (Build.VERSION.SDK_INT >= 33) {
-                    registerReceiver(receiver, f, Context.RECEIVER_EXPORTED);
-                } else {
-                    registerReceiver(receiver, f);
-                }
+                IntentFilter tf = new IntentFilter();
+                tf.addAction(Intent.ACTION_TIME_TICK);
+                tf.addAction(Intent.ACTION_TIME_CHANGED);
+                tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+                safeRegister(timeReceiver, tf);
+                timeReceiverRegistered = true;
+
+                // Instant swap on wake so waking screen NEVER flashes an old image fading out!
+                scene.setLocked(isDeviceLocked(), true);
+                scene.setHour(hourNow(), true);
                 scene.resume();
-                scene.setLocked(isDeviceLocked());
-                scene.setHour(hourNow());
-                wake();
+                if (render()) wake();
+                else wake();
             } else {
-                try {
-                    unregisterReceiver(receiver);
-                } catch (IllegalArgumentException ignored) {
+                if (timeReceiverRegistered) {
+                    try { unregisterReceiver(timeReceiver); } catch (IllegalArgumentException ignored) {}
+                    timeReceiverRegistered = false;
                 }
                 scene.pause();
                 Choreographer.getInstance().removeFrameCallback(this);

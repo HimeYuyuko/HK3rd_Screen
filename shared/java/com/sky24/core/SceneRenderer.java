@@ -22,12 +22,7 @@ import java.io.InputStream;
 import java.util.Locale;
 
 /**
- * Shared 5-layer gyro parallax engine:
- * 1) 24h Sky & Moon background (assets/bg/b00..b23.webp)
- * 2) Back dynamic atmosphere (overcast veil, drifting clouds, twinkling stars, meteors, stardust)
- * 3) Lock-screen-only SF Clock (BEHIND character -> native Depth Effect!)
- * 4) Character cutout (from PublicCharSource or PersonalCharSource)
- * 5) Front dynamic weather (slanted rain streaks / 3D swaying snow OVER character!)
+ * Shared 5-layer gyro parallax engine with instant wake/lock swap (no fade flash on screen wake!).
  */
 public final class SceneRenderer implements SensorEventListener {
     private static final String TAG = "Sky24Scene";
@@ -81,6 +76,7 @@ public final class SceneRenderer implements SensorEventListener {
     private int wantHour = -1;
     private String wantCharKey = "";
     private boolean locked = false;
+    private boolean pendingInstant = true;
     private int previewHourOverride = -1;
     private String activeWeather = WeatherState.CLEAR;
     private float activeTempC = Float.NaN;
@@ -100,15 +96,19 @@ public final class SceneRenderer implements SensorEventListener {
         this.gyro = sensors != null ? sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
         this.loadThread.start();
         this.loader = new Handler(loadThread.getLooper());
-        reloadSettings(false);
+        reloadSettings(false, true);
     }
 
     public void reloadSettings(boolean forceWeatherRefresh) {
+        reloadSettings(forceWeatherRefresh, true);
+    }
+
+    public void reloadSettings(boolean forceWeatherRefresh, boolean instant) {
         String mode = charSource.getWeatherMode();
         if (WeatherState.MODE_AUTO.equals(mode)) {
             activeWeather = WeatherClient.getCachedState(ctx);
             activeTempC = WeatherClient.getCachedTemp(ctx);
-            WeatherClient.refreshIfStale(ctx, charSource.getCityId(), forceWeatherRefresh, (st, temp) -> {
+            WeatherClient.refreshIfStale(ctx, forceWeatherRefresh, (st, temp) -> {
                 main.post(() -> {
                     if (WeatherState.MODE_AUTO.equals(charSource.getWeatherMode())) {
                         activeWeather = st;
@@ -122,26 +122,30 @@ public final class SceneRenderer implements SensorEventListener {
             activeTempC = WeatherClient.getCachedTemp(ctx);
         }
         if (wantHour >= 0) {
-            wantCharKey = charSource.getCacheKey(wantHour, locked);
-            loadIfNeeded();
+            String key = charSource.getCacheKey(wantHour, locked);
+            if (!key.equals(wantCharKey)) {
+                wantCharKey = key;
+                if (instant) pendingInstant = true;
+                loadIfNeeded();
+            }
         }
         host.wake();
     }
 
-    public String getActiveWeather() {
-        return activeWeather;
-    }
-
-    public float getActiveTempC() {
-        return activeTempC;
-    }
-
     public void setLocked(boolean isLocked) {
+        setLocked(isLocked, true);
+    }
+
+    public void setLocked(boolean isLocked, boolean instant) {
         if (this.locked == isLocked) return;
         this.locked = isLocked;
         if (wantHour >= 0) {
-            wantCharKey = charSource.getCacheKey(wantHour, locked);
-            loadIfNeeded();
+            String key = charSource.getCacheKey(wantHour, locked);
+            if (!key.equals(wantCharKey)) {
+                wantCharKey = key;
+                if (instant) pendingInstant = true;
+                loadIfNeeded();
+            }
         }
         host.wake();
     }
@@ -151,6 +155,10 @@ public final class SceneRenderer implements SensorEventListener {
     }
 
     public void setHour(int hour) {
+        setHour(hour, false);
+    }
+
+    public void setHour(int hour, boolean instant) {
         int clamped = ((hour % 24) + 24) % 24;
         String key = charSource.getCacheKey(clamped, locked);
         if (wantHour == clamped && key.equals(wantCharKey)
@@ -159,6 +167,7 @@ public final class SceneRenderer implements SensorEventListener {
         }
         wantHour = clamped;
         wantCharKey = key;
+        if (instant) pendingInstant = true;
         loadIfNeeded();
     }
 
@@ -168,13 +177,19 @@ public final class SceneRenderer implements SensorEventListener {
         if (sensors != null && gyro != null) {
             sensors.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
         }
-        reloadSettings(false);
+        reloadSettings(false, true);
         loadIfNeeded();
     }
 
     public void pause() {
         if (sensors != null) sensors.unregisterListener(this);
         lastSensorNs = 0L;
+        // Finish any in-progress fade cleanly while hidden so waking never replays a fade
+        if (next != null) {
+            if (cur != null) cur.recycle();
+            cur = next;
+            next = null;
+        }
     }
 
     public void close() {
@@ -186,13 +201,17 @@ public final class SceneRenderer implements SensorEventListener {
     }
 
     private void loadIfNeeded() {
-        if (closed || loading || next != null || wantHour < 0) return;
-        if (cur != null && cur.hour == wantHour && wantCharKey.equals(cur.charKey)) return;
+        if (closed || loading || wantHour < 0) return;
+        if (cur != null && next == null && cur.hour == wantHour && wantCharKey.equals(cur.charKey)) return;
+        if (next != null && !pendingInstant) return;
 
         loading = true;
         final int targetH = wantHour;
         final boolean targetLocked = locked;
         final String targetKey = wantCharKey;
+        final boolean useInstant = pendingInstant || (cur == null);
+        pendingInstant = false;
+
         loader.post(() -> {
             FrameData fd = null;
             try {
@@ -200,27 +219,32 @@ public final class SceneRenderer implements SensorEventListener {
                 fd.hour = targetH;
                 fd.charKey = targetKey;
                 fd.sky = decodeSky(targetH);
-                fd.chara = charSource.load(targetH, targetLocked);
+                fd.chara = charSource.isScreenEnabled(targetLocked)
+                        ? charSource.load(targetH, targetLocked)
+                        : null;
             } catch (IOException | OutOfMemoryError e) {
                 Log.w(TAG, "Frame load failed: h=" + targetH, e);
                 if (fd != null) fd.recycle();
                 fd = null;
             }
             final FrameData result = fd;
-            main.post(() -> onLoaded(targetH, targetKey, result));
+            main.post(() -> onLoaded(targetH, targetKey, useInstant, result));
         });
     }
 
-    private void onLoaded(int h, String key, FrameData result) {
+    private void onLoaded(int h, String key, boolean useInstant, FrameData result) {
         loading = false;
         if (closed) {
             if (result != null) result.recycle();
             return;
         }
         if (result == null) return;
-        if (cur == null) {
+        if (cur == null || useInstant) {
+            if (cur != null) cur.recycle();
+            if (next != null) { next.recycle(); next = null; }
             cur = result;
         } else {
+            if (next != null) next.recycle();
             next = result;
             fadeStart = SystemClock.uptimeMillis();
         }
@@ -303,13 +327,13 @@ public final class SceneRenderer implements SensorEventListener {
         int activeHour = (fading && next != null && fade > 0.5f) ? next.hour : cur.hour;
         boolean fxOn = charSource.isDynamicFxEnabled();
 
-        // LAYER 2: Back dynamic atmosphere (clouds, stars, meteors, overcast veil)
+        // LAYER 2: Back dynamic atmosphere
         if (fxOn) {
             effects.drawBack(canvas, w, h, activeHour, activeWeather, now, posX, posY);
         }
 
         // LAYER 3: Lock-Screen-Only SF Mechanical Clock (BEHIND character -> Depth Effect!)
-        if (locked && charSource.isLockClockEnabled()) {
+        if (locked && charSource.isLockClockEnabled() && charSource.isScreenEnabled(true)) {
             clock.draw(canvas, w, h, previewHourOverride,
                     charSource.getClockYPct(), charSource.getClockFont(),
                     activeWeather, activeTempC, posX, posY);
@@ -323,7 +347,7 @@ public final class SceneRenderer implements SensorEventListener {
             drawChara(canvas, next.chara, w, h, fade);
         }
 
-        // LAYER 5: Front Precipitation (Rain streaks / 3D Snowflakes over character!)
+        // LAYER 5: Front Precipitation (Rain / Snow over character)
         if (fxOn) {
             effects.drawFrontWeather(canvas, w, h, activeHour, activeWeather, now, posX, posY);
         }
