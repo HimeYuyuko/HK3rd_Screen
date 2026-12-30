@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Standalone builder for the Public Edition APK (com.sky24.publicwall).
+"""Cross-platform (Windows & Linux CI) standalone builder for HK3rd Lockscreen Public Edition.
 
-Looks for build tools in ./tools first, then ../tools:
-  - tools/android-sdk/platforms/android-35/android.jar
-  - tools/android-sdk/build-tools/35.0.0/{aapt2.exe, lib/d8.jar}
-  - tools/apk/uber-apk-signer.jar
-  - tools/android-libs/onnxruntime-android.aar
-  - tools/android-libs/isnet-anime-int8.onnx
+Looks for build tools in:
+  - Android SDK: ./tools/android-sdk, ../tools/android-sdk, $ANDROID_HOME, or $ANDROID_SDK_ROOT
+  - Signer & libs: ./tools or ../tools
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,10 +21,39 @@ from pathlib import Path
 REPO_DIR = Path(__file__).resolve().parent
 TOOLS_DIR = (REPO_DIR / "tools") if (REPO_DIR / "tools").exists() else (REPO_DIR.parent / "tools")
 
-SDK_DIR = TOOLS_DIR / "android-sdk"
+
+def find_sdk_dir() -> Path:
+    candidates = [
+        TOOLS_DIR / "android-sdk",
+        REPO_DIR / "tools" / "android-sdk",
+        REPO_DIR.parent / "tools" / "android-sdk",
+    ]
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.append(Path(val))
+    for c in candidates:
+        if (c / "platforms" / "android-35" / "android.jar").exists():
+            return c
+    return candidates[0]
+
+
+def find_build_tools(sdk_dir: Path) -> Path:
+    bt_root = sdk_dir / "build-tools"
+    preferred = bt_root / "35.0.0"
+    if preferred.exists():
+        return preferred
+    if bt_root.exists():
+        versions = sorted((p for p in bt_root.iterdir() if p.is_dir()), reverse=True)
+        if versions:
+            return versions[0]
+    return preferred
+
+
+SDK_DIR = find_sdk_dir()
 ANDROID_JAR = SDK_DIR / "platforms" / "android-35" / "android.jar"
-BUILD_TOOLS = SDK_DIR / "build-tools" / "35.0.0"
-AAPT2 = BUILD_TOOLS / "aapt2.exe"
+BUILD_TOOLS = find_build_tools(SDK_DIR)
+AAPT2 = BUILD_TOOLS / ("aapt2.exe" if os.name == "nt" else "aapt2")
 D8_JAR = BUILD_TOOLS / "lib" / "d8.jar"
 SIGNER_JAR = TOOLS_DIR / "apk" / "uber-apk-signer.jar"
 ORT_AAR = TOOLS_DIR / "android-libs" / "onnxruntime-android.aar"
@@ -39,7 +66,7 @@ OUT_DIR = REPO_DIR / "output"
 
 
 def run(cmd: list, label: str) -> None:
-    print(f"[{label}] ...")
+    print(f"[{label}] ...", flush=True)
     res = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
     if res.returncode != 0:
         if res.stdout:
@@ -85,7 +112,7 @@ def main() -> int:
     apk_base = f"HK3rd_Lockscreen_v{ver_name}"
 
     if BUILD_DIR.exists():
-        shutil.rmtree(BUILD_DIR)
+        shutil.rmtree(BUILD_DIR, ignore_errors=True)
     merged_res = BUILD_DIR / "res"
     merged_assets = BUILD_DIR / "assets"
     gen_java = BUILD_DIR / "gen"
@@ -136,7 +163,7 @@ def main() -> int:
         + list((ED_DIR / "java").rglob("*.java"))
         + list(gen_java.rglob("*.java"))
     )
-    cp = f"{ANDROID_JAR};{ort_jar}"
+    cp = os.pathsep.join([str(ANDROID_JAR), str(ort_jar)])
     run(
         [
             "javac",

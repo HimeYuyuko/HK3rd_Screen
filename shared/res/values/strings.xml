@@ -37,4 +37,6 @@
     <string name="empty_pool_hint">No images yet — tap Add from Gallery / Photos</string>
     <string name="target_lock_name">Lock Screen</string>
     <string name="target_home_name">Home Screen</string>
+    <string name="update_banner">New update v%1$s available — Tap to download</string>
+    <string name="toast_up_to_date">You\'re on the latest version (v%1$s)</string>
 </resources>

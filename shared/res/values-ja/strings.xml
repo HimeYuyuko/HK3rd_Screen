@@ -37,4 +37,6 @@
     <string name="empty_pool_hint">画像未登録 — ギャラリー/フォトから追加してください</string>
     <string name="target_lock_name">ロック画面</string>
     <string name="target_home_name">ホーム画面</string>
+    <string name="update_banner">新バージョン v%1$s が利用可能 — タップしてダウンロード ↗</string>
+    <string name="toast_up_to_date">最新バージョン(v%1$s)です</string>
 </resources>

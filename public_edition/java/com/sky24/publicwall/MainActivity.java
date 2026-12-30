@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
     private SceneRenderer scene;
     private View previewView;
     private TextView statusBanner;
+    private TextView updateBanner;
     private Button lockTabBtn, homeTabBtn;
     private LinearLayout thumbContainer;
     private SeekBar scaleBar, offXBar, offYBar;
@@ -117,6 +118,21 @@ public final class MainActivity extends Activity {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         bannerLp.topMargin = dp(48);
         root.addView(statusBanner, bannerLp);
+
+        // Clickable update banner (shown only when a newer GitHub Release exists)
+        updateBanner = makeText("", 12, 0xFF071120);
+        updateBanner.setGravity(Gravity.CENTER);
+        updateBanner.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable ubg = new GradientDrawable();
+        ubg.setColor(0xEE8BE9FF);
+        ubg.setCornerRadius(dp(16));
+        updateBanner.setBackground(ubg);
+        updateBanner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams ulp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        ulp.topMargin = dp(46);
+        root.addView(updateBanner, ulp);
 
         // Bottom translucent scrollable panel
         ScrollView scroll = new ScrollView(this);
@@ -192,7 +208,8 @@ public final class MainActivity extends Activity {
         TextView hourLabel = makeText(getString(R.string.preview_hour, previewHour), 13, 0xFF8BE9FF);
         hrRow.addView(hourLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView verLabel = makeText("v" + getAppVersionName(), 11, 0xAA9BB0D4);
-        verLabel.setPadding(0, 0, dp(8), 0);
+        verLabel.setPadding(dp(6), dp(4), dp(8), dp(4));
+        verLabel.setOnClickListener(v -> checkForUpdates(true));
         hrRow.addView(verLabel);
         Button shuffleBtn = makeChipButton(getString(R.string.btn_reshuffle));
         shuffleBtn.setOnClickListener(v -> {
@@ -311,6 +328,25 @@ public final class MainActivity extends Activity {
         setContentView(root);
 
         refreshTabAndThumbnails();
+        checkForUpdates(false);
+    }
+
+    private void checkForUpdates(boolean manual) {
+        final String cur = getAppVersionName();
+        UpdateChecker.checkAsync(cur, (hasUpdate, latest, url) -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (hasUpdate && url != null) {
+                updateBanner.setText(getString(R.string.update_banner, latest));
+                updateBanner.setVisibility(View.VISIBLE);
+                updateBanner.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (ActivityNotFoundException ignored) {}
+                });
+            } else if (manual) {
+                Toast.makeText(this, getString(R.string.toast_up_to_date, cur), Toast.LENGTH_SHORT).show();
+            }
+        }));
     }
 
     private void switchTab(boolean toLock) {

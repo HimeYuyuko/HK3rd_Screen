@@ -1,6 +1,10 @@
-# HK3rd_Screen — 24시 하늘 라이브 배경화면 (배포용)
+# HK3rd 잠금화면 — 24시 하늘 라이브 배경화면 (배포용)
 
-시간의 흐름(00~23시)과 실시간 날씨(맑음·흐림·비·눈)에 맞춰 하늘과 대기 효과가 변하고, 사용자가 **본인 폰 갤러리에서 원하는 캐릭터 이미지를 직접 불러와 오프라인 AI 자동 누끼**로 배치할 수 있는 Android 라이브 배경화면 앱입니다.
+[![Latest APK Download](https://img.shields.io/github/v/release/HimeYuyuko/HK3rd_Screen?label=%EC%B5%9C%EC%8B%A0%20APK%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&style=for-the-badge&color=8BE9FF)](https://github.com/HimeYuyuko/HK3rd_Screen/releases/latest)
+
+> **[▶ 최신 APK 바로 다운로드 (GitHub Releases)](https://github.com/HimeYuyuko/HK3rd_Screen/releases/latest)** — GitHub Actions가 `version.json` 기준으로 APK를 자동 빌드·서명해 Releases에 게시합니다.
+
+시간의 흐름(00~23시)과 **자동 지역 감지 실시간 날씨**(맑음·흐림·비·눈)에 맞춰 하늘과 대기 효과가 변하고, 사용자가 **삼성 갤러리 / Google 포토에서 원하는 캐릭터 이미지를 여러 장 불러와 오프라인 AI 자동 누끼 + 매일 24시간 랜덤 셔플**로 즐길 수 있는 Android 라이브 배경화면 앱입니다.
 
 ---
 
