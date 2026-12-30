@@ -1,15 +1,20 @@
 package com.sky24.publicwall;
 
 import android.app.Activity;
+import android.app.WallpaperInfo;
 import android.app.WallpaperManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -21,6 +26,8 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -36,24 +43,29 @@ import com.sky24.core.WeatherState;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int REQ_PICK_IMAGE = 1001;
+    private static final int REQ_APPLY_WALLPAPER = 1002;
     private static final String[] WEATHER_MODES = {
             WeatherState.MODE_AUTO, WeatherState.CLEAR, WeatherState.CLOUDY, WeatherState.RAIN, WeatherState.SNOW
     };
 
     private final ExecutorService cutoutExec = Executors.newSingleThreadExecutor();
+    private PublicCharSource charSource;
     private SceneRenderer scene;
     private View previewView;
     private TextView statusBanner;
+    private Button lockTabBtn, homeTabBtn;
+    private LinearLayout thumbContainer;
     private SeekBar scaleBar, offXBar, offYBar;
     private boolean previewLockMode = true;
     private int previewHour;
     private boolean busyCutout = false;
+    private boolean awaitingApplyResult = false;
+    private String selectedThumbName = null;
 
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(
@@ -69,6 +81,7 @@ public final class MainActivity extends Activity {
         w.setNavigationBarColor(Color.TRANSPARENT);
 
         previewHour = BaseWallpaperService.hourNow();
+        charSource = new PublicCharSource(this);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0A0E1C);
@@ -84,12 +97,12 @@ public final class MainActivity extends Activity {
         root.addView(previewView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        scene = new SceneRenderer(this, () -> previewView.postInvalidateOnAnimation(), new PublicCharSource(this));
-        scene.setLocked(previewLockMode);
+        scene = new SceneRenderer(this, () -> previewView.postInvalidateOnAnimation(), charSource);
+        scene.setLocked(previewLockMode, true);
         scene.setPreviewHourOverride(previewHour);
-        scene.setHour(previewHour);
+        scene.setHour(previewHour, true);
 
-        // Top processing banner (hidden until auto-cutout runs)
+        // Top processing banner
         statusBanner = makeText("", 13, Color.WHITE);
         statusBanner.setGravity(Gravity.CENTER);
         statusBanner.setPadding(dp(16), dp(10), dp(16), dp(10));
@@ -105,145 +118,154 @@ public final class MainActivity extends Activity {
         bannerLp.topMargin = dp(48);
         root.addView(statusBanner, bannerLp);
 
-        // Bottom translucent scrollable control panel
+        // Bottom translucent scrollable panel
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(12), dp(16), dp(34));
+        panel.setPadding(dp(14), dp(12), dp(14), dp(34));
         GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(0xCC0D1426);
+        panelBg.setColor(0xD20C1324);
         panelBg.setCornerRadii(new float[]{dp(20), dp(20), dp(20), dp(20), 0, 0, 0, 0});
         panelBg.setStroke(dp(1), 0x558BE9FF);
         panel.setBackground(panelBg);
 
-        // Row 1: Hour label + Lock/Home preview toggle
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView hourLabel = makeText(String.format(Locale.US, "미리보기 %02d:00", previewHour), 14, 0xFF8BE9FF);
-        topRow.addView(hourLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Row 1: Clear Lock / Home Tab Selector showing exact photo counts!
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        lockTabBtn = makeTabButton();
+        homeTabBtn = makeTabButton();
+        lockTabBtn.setOnClickListener(v -> switchTab(true));
+        homeTabBtn.setOnClickListener(v -> switchTab(false));
+        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        tlp1.rightMargin = dp(4);
+        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        tlp2.leftMargin = dp(4);
+        tabRow.addView(lockTabBtn, tlp1);
+        tabRow.addView(homeTabBtn, tlp2);
+        panel.addView(tabRow, marginParams(0, 0, 0, dp(6)));
 
-        Button modeBtn = makeChipButton("잠금화면 편집중");
-        modeBtn.setOnClickListener(v -> {
-            previewLockMode = !previewLockMode;
-            modeBtn.setText(previewLockMode ? "잠금화면 편집중" : "홈화면 편집중");
-            scene.setLocked(previewLockMode);
-            syncSlidersToCurrentMode();
-            previewView.postInvalidateOnAnimation();
-        });
-        topRow.addView(modeBtn);
-        panel.addView(topRow);
+        // Row 2: Visual Thumbnail Strip of added photos (tap to preview, tap X to delete!)
+        HorizontalScrollView thumbScroll = new HorizontalScrollView(this);
+        thumbScroll.setHorizontalScrollBarEnabled(false);
+        thumbContainer = new LinearLayout(this);
+        thumbContainer.setOrientation(LinearLayout.HORIZONTAL);
+        thumbContainer.setGravity(Gravity.CENTER_VERTICAL);
+        thumbScroll.addView(thumbContainer);
+        panel.addView(thumbScroll, marginParams(0, dp(2), 0, dp(6)));
 
-        // Row 2: 24h scrubber
-        SeekBar hourBar = new SeekBar(this);
-        hourBar.setMax(23);
-        hourBar.setProgress(previewHour);
-        hourBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                previewHour = progress;
-                hourLabel.setText(String.format(Locale.US, "미리보기 %02d:00", previewHour));
-                scene.setPreviewHourOverride(previewHour);
-                scene.setHour(previewHour);
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {}
-        });
-        panel.addView(hourBar, marginParams(0, dp(2), 0, dp(6)));
-
-        // Row 3: Gallery Pick + Clear + Auto-Cutout checkbox
+        // Row 3: Gallery/Photos Add + Clear All + Auto-Cutout checkbox
         LinearLayout imgRow = new LinearLayout(this);
         imgRow.setOrientation(LinearLayout.HORIZONTAL);
         imgRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        Button pickBtn = makeChipButton("갤러리 이미지 선택");
-        pickBtn.setOnClickListener(v -> {
-            if (busyCutout) {
-                Toast.makeText(this, "자동 누끼 처리 중입니다. 잠시만 기다려 주세요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            pick.setType("image/*");
-            startActivityForResult(pick, REQ_PICK_IMAGE);
-        });
+        Button pickBtn = makeChipButton(getString(R.string.btn_add_gallery));
+        pickBtn.setOnClickListener(v -> openGalleryPicker());
         imgRow.addView(pickBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
 
-        Button clearBtn = makeChipButton("삭제");
+        Button clearBtn = makeChipButton(getString(R.string.btn_clear_all));
         clearBtn.setOnClickListener(v -> {
-            File f = PublicPrefs.getSlotFile(this, previewLockMode);
-            if (f.exists()) f.delete();
-            PublicPrefs.bumpSlotVer(this, previewLockMode);
-            scene.reloadSettings(false);
+            PublicPrefs.clearPool(this, previewLockMode);
+            selectedThumbName = null;
+            charSource.setPinnedPreviewFile(null);
+            refreshTabAndThumbnails();
+            scene.reloadSettings(false, true);
+            Toast.makeText(this, R.string.toast_cleared, Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
         clp.leftMargin = dp(6);
         imgRow.addView(clearBtn, clp);
 
-        CheckBox cutoutCb = new CheckBox(this);
-        cutoutCb.setText("자동 누끼");
-        cutoutCb.setTextColor(Color.WHITE);
-        cutoutCb.setTextSize(12);
-        cutoutCb.setChecked(PublicPrefs.isAutoCutout(this));
-        cutoutCb.setOnCheckedChangeListener((b, c) ->
-                PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_AUTO_CUTOUT, c).apply());
+        CheckBox cutoutCb = makeCheck(getString(R.string.chk_auto_cutout), PublicPrefs.isAutoCutout(this),
+                c -> PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_AUTO_CUTOUT, c).apply());
         LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cblp.leftMargin = dp(6);
+        cblp.leftMargin = dp(4);
         imgRow.addView(cutoutCb, cblp);
         panel.addView(imgRow, marginParams(0, 0, 0, dp(6)));
 
-        // Row 4: Character Scale / X / Y sliders (per Lock/Home)
-        scaleBar = addSliderRow(panel, "캐릭터 크기", 100, (p) -> {
+        // Row 4: Preview Hour label + Shuffle Today button + 24h scrubber
+        LinearLayout hrRow = new LinearLayout(this);
+        hrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hrRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView hourLabel = makeText(getString(R.string.preview_hour, previewHour), 13, 0xFF8BE9FF);
+        hrRow.addView(hourLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button shuffleBtn = makeChipButton(getString(R.string.btn_reshuffle));
+        shuffleBtn.setOnClickListener(v -> {
+            selectedThumbName = null;
+            charSource.setPinnedPreviewFile(null);
+            PublicPrefs.bumpShuffleSalt(this);
+            refreshTabAndThumbnails();
+            scene.reloadSettings(false, true);
+            Toast.makeText(this, R.string.toast_reshuffled, Toast.LENGTH_SHORT).show();
+        });
+        hrRow.addView(shuffleBtn);
+        panel.addView(hrRow);
+
+        SeekBar hourBar = new SeekBar(this);
+        hourBar.setMax(23);
+        hourBar.setProgress(previewHour);
+        hourBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                previewHour = progress;
+                selectedThumbName = null;
+                charSource.setPinnedPreviewFile(null);
+                hourLabel.setText(getString(R.string.preview_hour, previewHour));
+                scene.setPreviewHourOverride(previewHour);
+                scene.setHour(previewHour, true);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        panel.addView(hourBar, marginParams(0, dp(2), 0, dp(4)));
+
+        // Row 5: Independent Enable Checkboxes (Lock Screen Only / Home Screen Only / Both)
+        LinearLayout targetRow = new LinearLayout(this);
+        targetRow.setOrientation(LinearLayout.HORIZONTAL);
+        targetRow.addView(makeCheck(getString(R.string.chk_lock_enable), PublicPrefs.isScreenEnabled(this, true), c -> {
+            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_ENABLE_LOCK, c).apply();
+            scene.reloadSettings(false, true);
+        }));
+        targetRow.addView(makeCheck(getString(R.string.chk_home_enable), PublicPrefs.isScreenEnabled(this, false), c -> {
+            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_ENABLE_HOME, c).apply();
+            scene.reloadSettings(false, true);
+        }));
+        panel.addView(targetRow);
+
+        // Row 6: Character Scale / X / Y sliders (per Lock/Home tab)
+        scaleBar = addSliderRow(panel, getString(R.string.lbl_char_scale), 100, p -> {
             String k = previewLockMode ? PublicPrefs.KEY_LOCK_SCALE : PublicPrefs.KEY_HOME_SCALE;
-            PublicPrefs.get(this).edit().putInt(k, 50 + p).apply(); // 50..150%
-            scene.reloadSettings(false);
+            PublicPrefs.get(this).edit().putInt(k, 50 + p).apply();
+            scene.reloadSettings(false, true);
         });
-        offXBar = addSliderRow(panel, "좌우 위치", 200, (p) -> {
+        offXBar = addSliderRow(panel, getString(R.string.lbl_char_x), 200, p -> {
             String k = previewLockMode ? PublicPrefs.KEY_LOCK_OFFX : PublicPrefs.KEY_HOME_OFFX;
-            PublicPrefs.get(this).edit().putInt(k, p - 100).apply(); // -100..+100
-            scene.reloadSettings(false);
+            PublicPrefs.get(this).edit().putInt(k, p - 100).apply();
+            scene.reloadSettings(false, true);
         });
-        offYBar = addSliderRow(panel, "상하 위치", 200, (p) -> {
+        offYBar = addSliderRow(panel, getString(R.string.lbl_char_y), 200, p -> {
             String k = previewLockMode ? PublicPrefs.KEY_LOCK_OFFY : PublicPrefs.KEY_HOME_OFFY;
-            PublicPrefs.get(this).edit().putInt(k, p - 100).apply(); // -100..+100
-            scene.reloadSettings(false);
+            PublicPrefs.get(this).edit().putInt(k, p - 100).apply();
+            scene.reloadSettings(false, true);
         });
         syncSlidersToCurrentMode();
 
-        // Row 5: Weather mode & City selectors
+        // Row 7: Weather mode (Auto-IP live weather, no manual city picker!)
         panel.addView(makeWeatherRow());
-        panel.addView(makeCityRow());
 
-        // Row 6: Lock SF Clock toggle + Dynamic FX + Font switch
+        // Row 8: Lock SF Clock + Dynamic FX + Font switch
         LinearLayout optRow = new LinearLayout(this);
         optRow.setOrientation(LinearLayout.HORIZONTAL);
         optRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        CheckBox clockCb = new CheckBox(this);
-        clockCb.setText("잠금 SF시계");
-        clockCb.setTextColor(Color.WHITE);
-        clockCb.setTextSize(12);
-        clockCb.setChecked(PublicPrefs.isLockClockEnabled(this));
-        clockCb.setOnCheckedChangeListener((b, checked) -> {
-            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_LOCK_CLOCK, checked).apply();
-            scene.reloadSettings(false);
-        });
-        optRow.addView(clockCb);
-
-        CheckBox fxCb = new CheckBox(this);
-        fxCb.setText("날씨·별빛");
-        fxCb.setTextColor(Color.WHITE);
-        fxCb.setTextSize(12);
-        fxCb.setChecked(PublicPrefs.isDynamicFxEnabled(this));
-        fxCb.setOnCheckedChangeListener((b, checked) -> {
-            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_DYNAMIC_FX, checked).apply();
-            scene.reloadSettings(false);
-        });
-        optRow.addView(fxCb);
-
+        optRow.addView(makeCheck(getString(R.string.chk_lock_clock), PublicPrefs.isLockClockEnabled(this), c -> {
+            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_LOCK_CLOCK, c).apply();
+            scene.reloadSettings(false, true);
+        }));
+        optRow.addView(makeCheck(getString(R.string.chk_dynamic_fx), PublicPrefs.isDynamicFxEnabled(this), c -> {
+            PublicPrefs.get(this).edit().putBoolean(PublicPrefs.KEY_DYNAMIC_FX, c).apply();
+            scene.reloadSettings(false, true);
+        }));
         Button fontBtn = makeChipButton(ClockRenderer.FONT_OXANIUM.equals(PublicPrefs.getClockFont(this))
                 ? "Oxanium" : "Orbitron");
         fontBtn.setOnClickListener(v -> {
@@ -251,24 +273,23 @@ public final class MainActivity extends Activity {
                     ? ClockRenderer.FONT_ORBITRON : ClockRenderer.FONT_OXANIUM;
             PublicPrefs.get(this).edit().putString(PublicPrefs.KEY_CLOCK_FONT, next).apply();
             fontBtn.setText(ClockRenderer.FONT_OXANIUM.equals(next) ? "Oxanium" : "Orbitron");
-            scene.reloadSettings(false);
+            scene.reloadSettings(false, true);
         });
-        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         fp.leftMargin = dp(6);
         optRow.addView(fontBtn, fp);
-        panel.addView(optRow, marginParams(0, dp(2), 0, dp(2)));
+        panel.addView(optRow);
 
-        // Row 7: Clock vertical height slider
-        SeekBar clockYBar = addSliderRow(panel, "시계 위치", 30, (p) -> {
+        // Row 9: Clock Y position
+        SeekBar clockYBar = addSliderRow(panel, getString(R.string.lbl_clock_y), 30, p -> {
             PublicPrefs.get(this).edit().putInt(PublicPrefs.KEY_CLOCK_Y, 12 + p).apply();
-            scene.reloadSettings(false);
+            scene.reloadSettings(false, true);
         });
         clockYBar.setProgress(Math.max(0, Math.min(30, PublicPrefs.getClockYPct(this) - 12)));
 
-        // Row 8: Apply live wallpaper button
+        // Row 10: Apply Live Wallpaper CTA (auto-closes app when applied!)
         Button applyBtn = new Button(this);
-        applyBtn.setText("라이브 배경화면 적용하기");
+        applyBtn.setText(R.string.btn_apply);
         applyBtn.setTextColor(0xFF071120);
         applyBtn.setTextSize(15);
         GradientDrawable ctaBg = new GradientDrawable();
@@ -282,9 +303,127 @@ public final class MainActivity extends Activity {
 
         scroll.addView(panel);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(370), Gravity.BOTTOM);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(410), Gravity.BOTTOM);
         root.addView(scroll, slp);
         setContentView(root);
+
+        refreshTabAndThumbnails();
+    }
+
+    private void switchTab(boolean toLock) {
+        previewLockMode = toLock;
+        selectedThumbName = null;
+        charSource.setPinnedPreviewFile(null);
+        scene.setLocked(previewLockMode, true);
+        syncSlidersToCurrentMode();
+        refreshTabAndThumbnails();
+        previewView.postInvalidateOnAnimation();
+    }
+
+    private void refreshTabAndThumbnails() {
+        List<File> lockFiles = PublicPrefs.listPoolFiles(this, true);
+        List<File> homeFiles = PublicPrefs.listPoolFiles(this, false);
+        lockTabBtn.setText(getString(R.string.tab_lock, lockFiles.size()));
+        homeTabBtn.setText(getString(R.string.tab_home, homeFiles.size()));
+        styleTabButton(lockTabBtn, previewLockMode);
+        styleTabButton(homeTabBtn, !previewLockMode);
+
+        thumbContainer.removeAllViews();
+        List<File> active = previewLockMode ? lockFiles : homeFiles;
+        if (active.isEmpty()) {
+            TextView empty = makeText(getString(R.string.empty_pool_hint), 11, 0xAA9BB0D4);
+            empty.setPadding(dp(8), dp(14), dp(8), dp(14));
+            thumbContainer.addView(empty);
+            return;
+        }
+
+        for (int i = 0; i < active.size(); i++) {
+            final File f = active.get(i);
+            final int idx = i + 1;
+            FrameLayout card = new FrameLayout(this);
+            boolean isSel = f.getName().equals(selectedThumbName);
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setColor(0x55182848);
+            cbg.setCornerRadius(dp(10));
+            cbg.setStroke(dp(isSel ? 2 : 1), isSel ? 0xFF8BE9FF : 0x558BE9FF);
+            card.setBackground(cbg);
+            card.setPadding(dp(3), dp(3), dp(3), dp(3));
+
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            Bitmap thumb = decodeThumb(f, dp(64));
+            if (thumb != null) iv.setImageBitmap(thumb);
+            card.addView(iv, new FrameLayout.LayoutParams(dp(58), dp(74)));
+
+            // Index badge bottom-left
+            TextView badge = makeText("#" + idx, 9, Color.WHITE);
+            badge.setPadding(dp(4), dp(1), dp(4), dp(1));
+            badge.setBackgroundColor(0xAA000000);
+            card.addView(badge, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
+
+            // Red X delete button top-right
+            TextView del = makeText("✕", 11, Color.WHITE);
+            del.setGravity(Gravity.CENTER);
+            GradientDrawable dbg = new GradientDrawable();
+            dbg.setColor(0xDDCC3344);
+            dbg.setShape(GradientDrawable.OVAL);
+            del.setBackground(dbg);
+            del.setOnClickListener(v -> {
+                if (f.getName().equals(selectedThumbName)) {
+                    selectedThumbName = null;
+                    charSource.setPinnedPreviewFile(null);
+                }
+                PublicPrefs.deletePoolFile(this, previewLockMode, f);
+                refreshTabAndThumbnails();
+                scene.reloadSettings(false, true);
+                Toast.makeText(this, R.string.toast_deleted, Toast.LENGTH_SHORT).show();
+            });
+            card.addView(del, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.TOP | Gravity.END));
+
+            // Tap card to preview this exact cutout
+            card.setOnClickListener(v -> {
+                selectedThumbName = f.getName();
+                charSource.setPinnedPreviewFile(f);
+                refreshTabAndThumbnails();
+                scene.reloadSettings(false, true);
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(80));
+            lp.rightMargin = dp(6);
+            thumbContainer.addView(card, lp);
+        }
+    }
+
+    private Bitmap decodeThumb(File f, int reqSize) {
+        BitmapFactory.Options b = new BitmapFactory.Options();
+        b.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getAbsolutePath(), b);
+        int sample = 1;
+        while ((b.outWidth / sample) > reqSize * 2 || (b.outHeight / sample) > reqSize * 2) sample *= 2;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inSampleSize = sample;
+        return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+    }
+
+    /** Opens chooser specifically targeting Samsung Gallery / Google Photos (supports multi-select!) */
+    private void openGalleryPicker() {
+        if (busyCutout) {
+            Toast.makeText(this, R.string.toast_busy, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+        pick.setType("image/*");
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        Intent chooser = Intent.createChooser(pick, getString(R.string.picker_title));
+        try {
+            startActivityForResult(chooser, REQ_PICK_IMAGE);
+        } catch (ActivityNotFoundException e) {
+            Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+            fallback.setType("image/*");
+            fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(Intent.createChooser(fallback, getString(R.string.picker_title)), REQ_PICK_IMAGE);
+        }
     }
 
     private void syncSlidersToCurrentMode() {
@@ -294,6 +433,17 @@ public final class MainActivity extends Activity {
     }
 
     private interface IntConsumer { void accept(int value); }
+    private interface BoolConsumer { void accept(boolean value); }
+
+    private CheckBox makeCheck(String title, boolean init, BoolConsumer onToggle) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(title);
+        cb.setTextColor(Color.WHITE);
+        cb.setTextSize(12);
+        cb.setChecked(init);
+        cb.setOnCheckedChangeListener((b, c) -> onToggle.accept(c));
+        return cb;
+    }
 
     private SeekBar addSliderRow(LinearLayout parent, String label, int max, IntConsumer onChange) {
         LinearLayout row = new LinearLayout(this);
@@ -318,50 +468,26 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(makeText("날씨 효과", 12, 0xFFCCD6EE), new LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(makeText(getString(R.string.lbl_weather), 12, 0xFFCCD6EE),
+                new LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.weather_auto));
+        labels.add(getString(R.string.weather_clear));
+        labels.add(getString(R.string.weather_cloudy));
+        labels.add(getString(R.string.weather_rain));
+        labels.add(getString(R.string.weather_snow));
+
         String cur = PublicPrefs.getWeatherMode(this);
         int sel = 0;
         for (int i = 0; i < WEATHER_MODES.length; i++) {
-            labels.add(WeatherState.displayKorean(WEATHER_MODES[i]));
             if (WEATHER_MODES[i].equals(cur)) sel = i;
         }
-        Spinner sp = makeStyledSpinner(labels, sel, pos -> {
-            PublicPrefs.get(this).edit().putString(PublicPrefs.KEY_WEATHER_MODE, WEATHER_MODES[pos]).apply();
-            scene.reloadSettings(true);
-        });
-        row.addView(sp, new LinearLayout.LayoutParams(0, dp(36), 1f));
-        return row;
-    }
-
-    private LinearLayout makeCityRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(makeText("실시간 지역", 12, 0xFFCCD6EE), new LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        List<String> labels = new ArrayList<>();
-        String cur = PublicPrefs.getCityId(this);
-        int sel = 0;
-        for (int i = 0; i < WeatherState.CITIES.length; i++) {
-            labels.add(WeatherState.CITIES[i].label);
-            if (WeatherState.CITIES[i].id.equals(cur)) sel = i;
-        }
-        Spinner sp = makeStyledSpinner(labels, sel, pos -> {
-            PublicPrefs.get(this).edit().putString(PublicPrefs.KEY_CITY_ID, WeatherState.CITIES[pos].id).apply();
-            scene.reloadSettings(true);
-        });
-        row.addView(sp, new LinearLayout.LayoutParams(0, dp(36), 1f));
-        return row;
-    }
-
-    private Spinner makeStyledSpinner(List<String> items, int selIdx, IntConsumer onPick) {
         Spinner sp = new Spinner(this);
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
-        sp.setSelection(selIdx);
+        sp.setSelection(sel);
         sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             boolean first = true;
             @Override
@@ -371,46 +497,126 @@ public final class MainActivity extends Activity {
                     ((TextView) view).setTextSize(12);
                 }
                 if (first) { first = false; return; }
-                onPick.accept(pos);
+                PublicPrefs.get(MainActivity.this).edit().putString(PublicPrefs.KEY_WEATHER_MODE, WEATHER_MODES[pos]).apply();
+                scene.reloadSettings(true, true);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-        return sp;
+        row.addView(sp, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        return row;
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_IMAGE || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (requestCode == REQ_APPLY_WALLPAPER) {
+            awaitingApplyResult = false;
+            if (resultCode == RESULT_OK || isOurWallpaperActive()) {
+                finish();
+            }
             return;
         }
-        final Uri uri = data.getData();
+        if (requestCode != REQ_PICK_IMAGE || resultCode != RESULT_OK || data == null) return;
+
+        final List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+
         final boolean targetLock = previewLockMode;
         final boolean autoCut = PublicPrefs.isAutoCutout(this);
-
         busyCutout = true;
-        statusBanner.setText(autoCut ? "AI 자동 누끼 처리 중... (1~3초)" : "이미지 불러오는 중...");
+        statusBanner.setText(getString(autoCut ? R.string.status_cutout_progress : R.string.status_loading_progress, 1, uris.size()));
         statusBanner.setVisibility(View.VISIBLE);
 
         cutoutExec.execute(() -> {
-            String err = null;
-            try {
-                AnimeCutoutEngine.processAndSave(this, uri, targetLock, autoCut);
-            } catch (Exception e) {
-                err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            int ok = 0;
+            String lastErr = null;
+            File lastAdded = null;
+            for (int i = 0; i < uris.size(); i++) {
+                final int step = i + 1;
+                runOnUiThread(() -> statusBanner.setText(getString(
+                        autoCut ? R.string.status_cutout_progress : R.string.status_loading_progress, step, uris.size())));
+                try {
+                    lastAdded = AnimeCutoutEngine.processAndAdd(this, uris.get(i), targetLock, autoCut);
+                    ok++;
+                } catch (Exception e) {
+                    lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                }
             }
-            final String finalErr = err;
+            final int okCount = ok;
+            final String errStr = lastErr;
+            final File showFile = lastAdded;
             runOnUiThread(() -> {
                 busyCutout = false;
                 statusBanner.setVisibility(View.GONE);
-                if (finalErr != null) {
-                    Toast.makeText(this, "처리 실패: " + finalErr, Toast.LENGTH_LONG).show();
-                } else {
-                    scene.reloadSettings(false);
-                    Toast.makeText(this, (targetLock ? "잠금화면" : "홈화면") + " 이미지 적용 완료!", Toast.LENGTH_SHORT).show();
+                if (okCount > 0) {
+                    selectedThumbName = showFile != null ? showFile.getName() : null;
+                    charSource.setPinnedPreviewFile(showFile);
+                    refreshTabAndThumbnails();
+                    scene.reloadSettings(false, true);
+                    String targetName = getString(targetLock ? R.string.target_lock_name : R.string.target_home_name);
+                    Toast.makeText(this, getString(R.string.toast_added, okCount, targetName), Toast.LENGTH_SHORT).show();
+                } else if (errStr != null) {
+                    Toast.makeText(this, getString(R.string.toast_failed, errStr), Toast.LENGTH_LONG).show();
                 }
             });
         });
+    }
+
+    private boolean isOurWallpaperActive() {
+        try {
+            WallpaperInfo info = WallpaperManager.getInstance(this).getWallpaperInfo();
+            return info != null && getPackageName().equals(info.getPackageName());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void openWallpaperChooser() {
+        Intent i = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
+        i.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                new ComponentName(this, PublicWallpaperService.class));
+        awaitingApplyResult = true;
+        try {
+            startActivityForResult(i, REQ_APPLY_WALLPAPER);
+        } catch (ActivityNotFoundException e) {
+            awaitingApplyResult = false;
+            try {
+                startActivity(new Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER));
+            } catch (ActivityNotFoundException ex) {
+                Toast.makeText(this, R.string.toast_chooser_fallback, Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private Button makeTabButton() {
+        Button b = new Button(this);
+        b.setTextSize(12);
+        b.setAllCaps(false);
+        b.setPadding(dp(8), dp(4), dp(8), dp(4));
+        return b;
+    }
+
+    private void styleTabButton(Button b, boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        if (active) {
+            bg.setColor(0xFF8BE9FF);
+            b.setTextColor(0xFF071120);
+        } else {
+            bg.setColor(0x288BE9FF);
+            bg.setStroke(dp(1), 0x668BE9FF);
+            b.setTextColor(Color.WHITE);
+        }
+        b.setBackground(bg);
     }
 
     private TextView makeText(String s, int sp, int color) {
@@ -445,22 +651,17 @@ public final class MainActivity extends Activity {
         return lp;
     }
 
-    private void openWallpaperChooser() {
-        Intent i = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
-        i.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                new ComponentName(this, PublicWallpaperService.class));
-        try {
-            startActivity(i);
-        } catch (ActivityNotFoundException e) {
-            try {
-                startActivity(new Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER));
-            } catch (ActivityNotFoundException ex) {
-                Toast.makeText(this, "기기 배경화면 설정에서 '24시 하늘 배경화면'을 선택해 주세요.", Toast.LENGTH_LONG).show();
-            }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (awaitingApplyResult && isOurWallpaperActive()) {
+            awaitingApplyResult = false;
+            finish();
+            return;
         }
+        if (scene != null) scene.resume();
     }
 
-    @Override protected void onResume() { super.onResume(); if (scene != null) scene.resume(); }
     @Override protected void onPause() { if (scene != null) scene.pause(); super.onPause(); }
     @Override protected void onDestroy() {
         if (scene != null) scene.close();

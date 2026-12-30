@@ -14,6 +14,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -31,7 +32,7 @@ ISNET_INT8 = TOOLS_DIR / "android-libs" / "isnet-anime-int8.onnx"
 
 SHARED_DIR = REPO_DIR / "shared"
 ED_DIR = REPO_DIR / "public_edition"
-BUILD_DIR = REPO_DIR / "build"
+BUILD_DIR = Path(tempfile.gettempdir()) / "hk3rd_screen_build"
 OUT_DIR = REPO_DIR / "output"
 
 

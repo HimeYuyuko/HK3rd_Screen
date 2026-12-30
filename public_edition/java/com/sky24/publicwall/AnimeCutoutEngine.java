@@ -3,7 +3,9 @@ package com.sky24.publicwall;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Log;
 
 import ai.onnxruntime.OnnxTensor;
@@ -16,11 +18,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.FloatBuffer;
 import java.util.Collections;
+import java.util.Locale;
 
 /**
- * On-device offline anime character cutout engine using isnet-anime INT8 ONNX model.
- * Copies model once to noBackupFilesDir for memory-mapped loading, runs 1024x1024 matte prediction,
- * applies smooth alpha matte to high-res bitmap, tight-crops foreground, and saves transparent WebP.
+ * On-device offline anime cutout engine (isnet-anime INT8 ONNX).
+ * Supports JPG, PNG, WebP, HEIC with automatic EXIF orientation via Android 9+ ImageDecoder,
+ * and saves each processed image as a unique entry inside pool_lock/ or pool_home/.
  */
 final class AnimeCutoutEngine {
     private static final String TAG = "Sky24Cutout";
@@ -28,12 +31,13 @@ final class AnimeCutoutEngine {
     private static final String MODEL_FILE = "isnet-anime-int8.onnx";
     private static final int MODEL_DIM = 1024;
     private static final int MAX_OUT_DIM = 1600;
+    private static int seqCounter = 0;
 
     private AnimeCutoutEngine() {}
 
-    static void processAndSave(Context ctx, Uri uri, boolean isLock, boolean runAutoCutout) throws Exception {
+    static File processAndAdd(Context ctx, Uri uri, boolean isLock, boolean runAutoCutout) throws Exception {
         Bitmap src = decodeDownsampled(ctx, uri, MAX_OUT_DIM);
-        if (src == null) throw new IOException("이미지를 읽을 수 없습니다.");
+        if (src == null) throw new IOException("Cannot decode image");
 
         Bitmap result;
         try {
@@ -49,25 +53,40 @@ final class AnimeCutoutEngine {
             throw e;
         }
 
-        File outFile = PublicPrefs.getSlotFile(ctx, isLock);
-        File tmpFile = new File(outFile.getParentFile(), outFile.getName() + ".tmp");
+        File poolDir = PublicPrefs.getPoolDir(ctx, isLock);
+        String name = String.format(Locale.US, "img_%d_%03d.webp", System.currentTimeMillis(), (++seqCounter) % 1000);
+        File outFile = new File(poolDir, name);
+        File tmpFile = new File(poolDir, name + ".tmp");
         try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
-            result.compress(Bitmap.CompressFormat.WEBP, 92, fos);
+            result.compress(Bitmap.CompressFormat.WEBP, 90, fos);
         } finally {
             result.recycle();
         }
-        if (outFile.exists()) outFile.delete();
         if (!tmpFile.renameTo(outFile)) {
-            throw new IOException("저장 실패");
+            throw new IOException("Save failed");
         }
-        PublicPrefs.bumpSlotVer(ctx, isLock);
+        PublicPrefs.bumpPoolVer(ctx, isLock);
+        return outFile;
     }
 
     private static Bitmap decodeDownsampled(Context ctx, Uri uri, int maxDim) throws IOException {
+        if (Build.VERSION.SDK_INT >= 28) {
+            ImageDecoder.Source source = ImageDecoder.createSource(ctx.getContentResolver(), uri);
+            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int w = info.getSize().getWidth();
+                int h = info.getSize().getHeight();
+                if (w > maxDim || h > maxDim) {
+                    float sc = maxDim / (float) Math.max(w, h);
+                    decoder.setTargetSize(Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)));
+                }
+            });
+        }
+        // Fallback for Android 8.0/8.1 (API 26-27)
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("스트림 열기 실패");
+            if (in == null) throw new IOException("Stream open failed");
             BitmapFactory.decodeStream(in, null, bounds);
         }
         int sample = 1;
@@ -79,7 +98,7 @@ final class AnimeCutoutEngine {
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
         Bitmap raw;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("스트림 열기 실패");
+            if (in == null) throw new IOException("Stream open failed");
             raw = BitmapFactory.decodeStream(in, null, opts);
         }
         if (raw == null) return null;
@@ -96,20 +115,16 @@ final class AnimeCutoutEngine {
     private static File ensureModelFile(Context ctx) throws IOException {
         File dir = ctx.getApplicationContext().getNoBackupFilesDir();
         File dst = new File(dir, MODEL_FILE);
-        if (dst.exists() && dst.length() > 10_000_000L) {
-            return dst;
-        }
+        if (dst.exists() && dst.length() > 10_000_000L) return dst;
         File tmp = new File(dir, MODEL_FILE + ".tmp");
         try (InputStream in = ctx.getAssets().open(MODEL_ASSET);
              FileOutputStream out = new FileOutputStream(tmp)) {
             byte[] buf = new byte[65536];
             int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-            }
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
         if (dst.exists()) dst.delete();
-        if (!tmp.renameTo(dst)) throw new IOException("모델 파일 복사 실패");
+        if (!tmp.renameTo(dst)) throw new IOException("Model copy failed");
         return dst;
     }
 
@@ -118,7 +133,6 @@ final class AnimeCutoutEngine {
         int origW = src.getWidth();
         int origH = src.getHeight();
 
-        // 1. Resize to 1024x1024 and pack NCHW float buffer: (pixel / 255.0 - 0.5)
         Bitmap resized = Bitmap.createScaledBitmap(src, MODEL_DIM, MODEL_DIM, true);
         int[] px = new int[MODEL_DIM * MODEL_DIM];
         resized.getPixels(px, 0, MODEL_DIM, 0, 0, MODEL_DIM, MODEL_DIM);
@@ -135,7 +149,6 @@ final class AnimeCutoutEngine {
         }
         px = null;
 
-        // 2. Run ONNX Runtime session (4 threads, mmap from file path)
         float[] maskArr;
         OrtEnvironment env = OrtEnvironment.getEnvironment();
         OrtSession.SessionOptions so = new OrtSession.SessionOptions();
@@ -151,7 +164,6 @@ final class AnimeCutoutEngine {
             so.close();
         }
 
-        // 3. Normalize matte to 0..255 alpha bitmap and scale smoothly to original resolution
         float minV = Float.POSITIVE_INFINITY;
         float maxV = Float.NEGATIVE_INFINITY;
         for (float v : maskArr) {
@@ -162,7 +174,6 @@ final class AnimeCutoutEngine {
         int[] maskPx = new int[plane];
         for (int i = 0; i < plane; i++) {
             float norm = (maskArr[i] - minV) * invRange;
-            // Clean soft-threshold noise below 0.04 while preserving smooth hair anti-aliasing
             if (norm < 0.04f) norm = 0f;
             else if (norm > 0.96f) norm = 1f;
             int a = Math.round(norm * 255.0f);
@@ -175,7 +186,6 @@ final class AnimeCutoutEngine {
         Bitmap maskOrig = Bitmap.createScaledBitmap(mask1024, origW, origH, true);
         if (maskOrig != mask1024) mask1024.recycle();
 
-        // 4. Composite alpha mask onto original image pixels
         int total = origW * origH;
         int[] srcPx = new int[total];
         int[] mPx = new int[total];

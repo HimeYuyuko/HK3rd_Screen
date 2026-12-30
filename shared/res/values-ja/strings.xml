@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preview_hour">プレビュー %02d:00</string>
+    <string name="tab_lock">ロック画面 (%d枚)</string>
+    <string name="tab_home">ホーム画面 (%d枚)</string>
+    <string name="mode_lock_personal">ロック 24枚</string>
+    <string name="mode_home_personal">ホーム 24枚</string>
+    <string name="btn_add_gallery">ギャラリー / フォトから追加</string>
+    <string name="btn_clear_all">すべて削除</string>
+    <string name="btn_reshuffle">今日の順番をシャッフル</string>
+    <string name="chk_auto_cutout">自動切り抜き</string>
+    <string name="chk_lock_enable">ロック画面に適用</string>
+    <string name="chk_home_enable">ホーム画面に適用</string>
+    <string name="chk_lock_clock">ロックSF時計</string>
+    <string name="chk_dynamic_fx">天気・星空</string>
+    <string name="lbl_char_scale">サイズ</string>
+    <string name="lbl_char_x">左右位置</string>
+    <string name="lbl_char_y">上下位置</string>
+    <string name="lbl_clock_y">時計位置</string>
+    <string name="lbl_weather">天気効果</string>
+    <string name="weather_auto">リアルタイム自動</string>
+    <string name="weather_clear">晴れ</string>
+    <string name="weather_cloudy">曇り</string>
+    <string name="weather_rain">雨</string>
+    <string name="weather_snow">雪</string>
+    <string name="btn_apply">ライブ壁紙を適用</string>
+    <string name="picker_title">ギャラリーまたはGoogleフォトを選択</string>
+    <string name="status_cutout_progress">AI切り抜き処理中 (%1$d/%2$d)...</string>
+    <string name="status_loading_progress">画像読み込み中 (%1$d/%2$d)...</string>
+    <string name="toast_busy">処理中です。しばらくお待ちください。</string>
+    <string name="toast_added">%2$sに%1$d枚追加しました！</string>
+    <string name="toast_failed">失敗: %1$s</string>
+    <string name="toast_reshuffled">今日の24時間ランダム順をシャッフルしました！</string>
+    <string name="toast_deleted">画像を削除しました</string>
+    <string name="toast_cleared">このタブの画像をすべて削除しました</string>
+    <string name="toast_chooser_fallback">端末の壁紙設定から選択してください。</string>
+    <string name="empty_pool_hint">画像未登録 — ギャラリー/フォトから追加してください</string>
+    <string name="target_lock_name">ロック画面</string>
+    <string name="target_home_name">ホーム画面</string>
+</resources>
