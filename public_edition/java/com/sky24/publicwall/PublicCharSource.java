@@ -20,10 +20,16 @@ import java.util.Random;
  */
 final class PublicCharSource implements CharSource {
     private final Context ctx;
+    private final boolean strictTabMode;
     private volatile File pinnedPreviewFile = null;
 
     PublicCharSource(Context ctx) {
+        this(ctx, false);
+    }
+
+    PublicCharSource(Context ctx, boolean strictTabMode) {
         this.ctx = ctx.getApplicationContext();
+        this.strictTabMode = strictTabMode;
     }
 
     void setPinnedPreviewFile(File file) {
@@ -37,12 +43,20 @@ final class PublicCharSource implements CharSource {
                 + c.get(Calendar.DAY_OF_MONTH);
     }
 
+    private boolean resolvePoolIsLock(boolean requestedLock) {
+        List<File> primary = PublicPrefs.listPoolFiles(ctx, requestedLock);
+        if (!primary.isEmpty() || strictTabMode) return requestedLock;
+        List<File> other = PublicPrefs.listPoolFiles(ctx, !requestedLock);
+        return other.isEmpty() ? requestedLock : !requestedLock;
+    }
+
     private File pickFile(int hour, boolean locked) {
         File pinned = pinnedPreviewFile;
         if (pinned != null && pinned.exists()) {
             return pinned;
         }
-        List<File> pool = PublicPrefs.listPoolFiles(ctx, locked);
+        boolean poolLock = resolvePoolIsLock(locked);
+        List<File> pool = PublicPrefs.listPoolFiles(ctx, poolLock);
         if (pool.isEmpty()) return null;
         int n = pool.size();
         int h = ((hour % 24) + 24) % 24;
@@ -62,17 +76,20 @@ final class PublicCharSource implements CharSource {
     @Override
     public String getCacheKey(int hour, boolean locked) {
         if (!PublicPrefs.isScreenEnabled(ctx, locked)) return (locked ? "L:disabled" : "H:disabled");
+        boolean poolLock = resolvePoolIsLock(locked);
         File f = pickFile(hour, locked);
         String fname = f != null ? f.getName() : "none";
-        int sc = PublicPrefs.getScalePct(ctx, locked);
-        int ox = PublicPrefs.getOffXPct(ctx, locked);
-        int oy = PublicPrefs.getOffYPct(ctx, locked);
-        return (locked ? "L:" : "H:") + todayKey() + ":" + PublicPrefs.getShuffleSalt(ctx)
-                + ":" + PublicPrefs.getPoolVer(ctx, locked) + ":" + fname + ":" + sc + ":" + ox + ":" + oy;
+        int sc = PublicPrefs.getScalePct(ctx, poolLock);
+        int ox = PublicPrefs.getOffXPct(ctx, poolLock);
+        int oy = PublicPrefs.getOffYPct(ctx, poolLock);
+        return (locked ? "L:" : "H:") + (poolLock ? "PL:" : "PH:") + todayKey()
+                + ":" + PublicPrefs.getShuffleSalt(ctx)
+                + ":" + PublicPrefs.getPoolVer(ctx, poolLock) + ":" + fname + ":" + sc + ":" + ox + ":" + oy;
     }
 
     @Override
     public CharLayer load(int hour, boolean locked) {
+        boolean poolLock = resolvePoolIsLock(locked);
         File f = pickFile(hour, locked);
         if (f == null || !f.exists() || f.length() == 0) return null;
         BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -83,16 +100,28 @@ final class PublicCharSource implements CharSource {
         float baseMaxW = SceneRenderer.REF_W * 0.96f;
         float baseMaxH = SceneRenderer.REF_H * 0.68f;
         float fit = Math.min(baseMaxW / bmp.getWidth(), baseMaxH / bmp.getHeight());
-        float userScale = PublicPrefs.getScalePct(ctx, locked) / 100.0f;
+        float userScale = PublicPrefs.getScalePct(ctx, poolLock) / 100.0f;
         float dw = bmp.getWidth() * fit * userScale;
         float dh = bmp.getHeight() * fit * userScale;
 
-        float offX = (PublicPrefs.getOffXPct(ctx, locked) / 100.0f) * SceneRenderer.REF_W * 0.5f;
-        float offY = (PublicPrefs.getOffYPct(ctx, locked) / 100.0f) * SceneRenderer.REF_H * 0.4f;
+        float offX = (PublicPrefs.getOffXPct(ctx, poolLock) / 100.0f) * SceneRenderer.REF_W * 0.5f;
+        float offY = (PublicPrefs.getOffYPct(ctx, poolLock) / 100.0f) * SceneRenderer.REF_H * 0.4f;
 
         float x = (SceneRenderer.REF_W - dw) * 0.5f + offX;
         float y = (SceneRenderer.REF_H - dh) + offY;
         return new CharLayer(bmp, x, y, dw, dh);
+    }
+
+    @Override
+    public boolean shouldPreviewAsLock() {
+        boolean lockHas = PublicPrefs.isScreenEnabled(ctx, true) && !PublicPrefs.listPoolFiles(ctx, true).isEmpty();
+        boolean homeHas = PublicPrefs.isScreenEnabled(ctx, false) && !PublicPrefs.listPoolFiles(ctx, false).isEmpty();
+        boolean lastLock = PublicPrefs.isLastTabLock(ctx);
+        if (lastLock && lockHas) return true;
+        if (!lastLock && homeHas) return false;
+        if (lockHas) return true;
+        if (homeHas) return false;
+        return PublicPrefs.isScreenEnabled(ctx, true);
     }
 
     @Override public boolean isScreenEnabled(boolean locked) { return PublicPrefs.isScreenEnabled(ctx, locked); }

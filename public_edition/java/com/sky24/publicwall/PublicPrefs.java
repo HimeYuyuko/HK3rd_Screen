@@ -31,6 +31,7 @@ public final class PublicPrefs {
     public static final String KEY_DYNAMIC_FX = "dynamic_fx";
     public static final String KEY_WEATHER_MODE = "weather_mode";
     public static final String KEY_SHUFFLE_SALT = "daily_shuffle_salt";
+    public static final String KEY_LAST_TAB_LOCK = "last_tab_lock";
 
     private PublicPrefs() {}
 
@@ -123,5 +124,13 @@ public final class PublicPrefs {
 
     public static void bumpShuffleSalt(Context ctx) {
         get(ctx).edit().putInt(KEY_SHUFFLE_SALT, getShuffleSalt(ctx) + 1).apply();
+    }
+
+    public static boolean isLastTabLock(Context ctx) {
+        return get(ctx).getBoolean(KEY_LAST_TAB_LOCK, true);
+    }
+
+    public static void setLastTabLock(Context ctx, boolean isLock) {
+        get(ctx).edit().putBoolean(KEY_LAST_TAB_LOCK, isLock).apply();
     }
 }

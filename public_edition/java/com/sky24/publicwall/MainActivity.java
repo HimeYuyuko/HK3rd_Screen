@@ -82,7 +82,8 @@ public final class MainActivity extends Activity {
         w.setNavigationBarColor(Color.TRANSPARENT);
 
         previewHour = BaseWallpaperService.hourNow();
-        charSource = new PublicCharSource(this);
+        previewLockMode = PublicPrefs.isLastTabLock(this);
+        charSource = new PublicCharSource(this, true);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0A0E1C);
@@ -351,6 +352,7 @@ public final class MainActivity extends Activity {
 
     private void switchTab(boolean toLock) {
         previewLockMode = toLock;
+        PublicPrefs.setLastTabLock(this, toLock);
         selectedThumbName = null;
         charSource.setPinnedPreviewFile(null);
         scene.setLocked(previewLockMode, true);
@@ -579,16 +581,21 @@ public final class MainActivity extends Activity {
             int ok = 0;
             String lastErr = null;
             File lastAdded = null;
-            for (int i = 0; i < uris.size(); i++) {
-                final int step = i + 1;
-                runOnUiThread(() -> statusBanner.setText(getString(
-                        autoCut ? R.string.status_cutout_progress : R.string.status_loading_progress, step, uris.size())));
-                try {
-                    lastAdded = AnimeCutoutEngine.processAndAdd(this, uris.get(i), targetLock, autoCut);
-                    ok++;
-                } catch (Exception e) {
-                    lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            try (AnimeCutoutEngine.BatchSession batch = new AnimeCutoutEngine.BatchSession()) {
+                for (int i = 0; i < uris.size(); i++) {
+                    final int step = i + 1;
+                    runOnUiThread(() -> statusBanner.setText(getString(
+                            autoCut ? R.string.status_cutout_progress : R.string.status_loading_progress, step, uris.size())));
+                    try {
+                        lastAdded = AnimeCutoutEngine.processAndAdd(this, uris.get(i), targetLock, autoCut, batch);
+                        ok++;
+                    } catch (Exception e) {
+                        lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    }
                 }
+            }
+            if (ok > 0) {
+                PublicPrefs.setLastTabLock(this, targetLock);
             }
             final int okCount = ok;
             final String errStr = lastErr;

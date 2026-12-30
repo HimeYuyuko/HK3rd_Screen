@@ -35,14 +35,48 @@ final class AnimeCutoutEngine {
 
     private AnimeCutoutEngine() {}
 
+    static final class BatchSession implements AutoCloseable {
+        private OrtSession.SessionOptions opts;
+        private OrtSession session;
+
+        OrtSession getOrCreate(Context ctx) throws Exception {
+            if (session == null) {
+                File modelFile = ensureModelFile(ctx);
+                OrtEnvironment env = OrtEnvironment.getEnvironment();
+                opts = new OrtSession.SessionOptions();
+                opts.setIntraOpNumThreads(Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
+                session = env.createSession(modelFile.getAbsolutePath(), opts);
+            }
+            return session;
+        }
+
+        @Override
+        public void close() {
+            if (session != null) {
+                try { session.close(); } catch (Exception ignored) {}
+                session = null;
+            }
+            if (opts != null) {
+                try { opts.close(); } catch (Exception ignored) {}
+                opts = null;
+            }
+        }
+    }
+
     static File processAndAdd(Context ctx, Uri uri, boolean isLock, boolean runAutoCutout) throws Exception {
+        try (BatchSession batch = new BatchSession()) {
+            return processAndAdd(ctx, uri, isLock, runAutoCutout, batch);
+        }
+    }
+
+    static File processAndAdd(Context ctx, Uri uri, boolean isLock, boolean runAutoCutout, BatchSession batch) throws Exception {
         Bitmap src = decodeDownsampled(ctx, uri, MAX_OUT_DIM);
         if (src == null) throw new IOException("Cannot decode image");
 
         Bitmap result;
         try {
             if (runAutoCutout) {
-                result = runIsnetAnime(ctx, src);
+                result = runIsnetAnime(ctx, src, batch);
                 src.recycle();
             } else {
                 result = tightCropAlpha(src);
@@ -128,8 +162,7 @@ final class AnimeCutoutEngine {
         return dst;
     }
 
-    private static Bitmap runIsnetAnime(Context ctx, Bitmap src) throws Exception {
-        File modelFile = ensureModelFile(ctx);
+    private static Bitmap runIsnetAnime(Context ctx, Bitmap src, BatchSession batch) throws Exception {
         int origW = src.getWidth();
         int origH = src.getHeight();
 
@@ -151,17 +184,13 @@ final class AnimeCutoutEngine {
 
         float[] maskArr;
         OrtEnvironment env = OrtEnvironment.getEnvironment();
-        OrtSession.SessionOptions so = new OrtSession.SessionOptions();
-        so.setIntraOpNumThreads(Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
-        try (OrtSession session = env.createSession(modelFile.getAbsolutePath(), so);
-             OnnxTensor inputTensor = OnnxTensor.createTensor(env, fb, new long[]{1, 3, MODEL_DIM, MODEL_DIM});
+        OrtSession session = batch.getOrCreate(ctx);
+        try (OnnxTensor inputTensor = OnnxTensor.createTensor(env, fb, new long[]{1, 3, MODEL_DIM, MODEL_DIM});
              OrtSession.Result res = session.run(Collections.singletonMap("img", inputTensor))) {
             OnnxTensor outTensor = (OnnxTensor) res.get(0);
             FloatBuffer outBuf = outTensor.getFloatBuffer();
             maskArr = new float[plane];
             outBuf.get(maskArr);
-        } finally {
-            so.close();
         }
 
         float minV = Float.POSITIVE_INFINITY;

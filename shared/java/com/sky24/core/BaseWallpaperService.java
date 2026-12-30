@@ -40,6 +40,7 @@ public abstract class BaseWallpaperService extends WallpaperService {
             implements SceneRenderer.Host, Choreographer.FrameCallback,
             SharedPreferences.OnSharedPreferenceChangeListener {
 
+        private CharSource charSource;
         private SceneRenderer scene;
         private KeyguardManager keyguard;
         private boolean visible = false;
@@ -53,7 +54,7 @@ public abstract class BaseWallpaperService extends WallpaperService {
         private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (scene == null || intent == null) return;
+                if (scene == null || intent == null || isPreview()) return;
                 String action = intent.getAction();
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                     // Preload Lock screen frame silently while screen is dark (instant swap!)
@@ -85,6 +86,13 @@ public abstract class BaseWallpaperService extends WallpaperService {
             return keyguard != null && keyguard.isKeyguardLocked();
         }
 
+        private boolean effectiveLocked() {
+            if (isPreview()) {
+                return charSource != null && charSource.shouldPreviewAsLock();
+            }
+            return isDeviceLocked();
+        }
+
         private void safeRegister(BroadcastReceiver r, IntentFilter f) {
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(r, f, Context.RECEIVER_EXPORTED);
@@ -97,8 +105,9 @@ public abstract class BaseWallpaperService extends WallpaperService {
         public void onCreate(SurfaceHolder surfaceHolder) {
             super.onCreate(surfaceHolder);
             keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            scene = new SceneRenderer(BaseWallpaperService.this, this, createCharSource());
-            scene.setLocked(isDeviceLocked(), true);
+            charSource = createCharSource();
+            scene = new SceneRenderer(BaseWallpaperService.this, this, charSource);
+            scene.setLocked(effectiveLocked(), true);
             scene.setHour(hourNow(), true);
             getEditionPrefs().registerOnSharedPreferenceChangeListener(this);
 
@@ -128,6 +137,7 @@ public abstract class BaseWallpaperService extends WallpaperService {
         @Override
         public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
             if (scene != null) {
+                scene.setLocked(effectiveLocked(), true);
                 scene.reloadSettings(false, true);
                 wake();
             }
@@ -150,11 +160,11 @@ public abstract class BaseWallpaperService extends WallpaperService {
                 timeReceiverRegistered = true;
 
                 // Instant swap on wake so waking screen NEVER flashes an old image fading out!
-                scene.setLocked(isDeviceLocked(), true);
+                scene.setLocked(effectiveLocked(), true);
                 scene.setHour(hourNow(), true);
                 scene.resume();
-                if (render()) wake();
-                else wake();
+                render();
+                wake();
             } else {
                 if (timeReceiverRegistered) {
                     try { unregisterReceiver(timeReceiver); } catch (IllegalArgumentException ignored) {}
@@ -188,7 +198,11 @@ public abstract class BaseWallpaperService extends WallpaperService {
 
         @Override
         public void wake() {
-            if (!visible || scheduled) return;
+            if (!ready || scheduled) return;
+            if (!visible) {
+                render();
+                return;
+            }
             scheduled = true;
             Choreographer.getInstance().postFrameCallback(this);
         }

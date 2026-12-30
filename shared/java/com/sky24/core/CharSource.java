@@ -23,6 +23,7 @@ public interface CharSource {
     CharLayer load(int hour, boolean locked);
 
     boolean isScreenEnabled(boolean locked);
+    default boolean shouldPreviewAsLock() { return isScreenEnabled(true); }
     boolean isLockClockEnabled();
     String getClockFont();
     int getClockYPct();
